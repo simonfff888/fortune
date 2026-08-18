@@ -1,16 +1,59 @@
-/* 页面逻辑 */
+/* 页面逻辑 — 支付验证版
+   解锁流程：PayPal 付款 → 拿到订单号 → POST /api/pay 服务器验证订单
+   （校验签名 + 向 PayPal 官方 API 确认已付款）→ 返回付费解读 */
 (function () {
   "use strict";
 
   var lang = localStorage.getItem("fortuna_lang") || "zh";
   var currentResult = null;
-  var unlocked = localStorage.getItem("fortuna_unlocked") === "1";
+  var currentBirth = null;
+  var unlocked = false;         // 服务器确认后才为 true
+  var paidHtml = null;          // 服务器返回的付费解读
+  var purchase = (function () {
+    try { return JSON.parse(localStorage.getItem("fortuna_purchase") || "null"); }
+    catch (e) { return null; }
+  })();
 
-  var ELEM_KEY = { "木": "wood", "火": "fire", "土": "earth", "金": "metal", "水": "water" };
-  var ELEM_UI = { "木": "elemWood", "火": "elemFire", "土": "elemEarth", "金": "elemMetal", "水": "elemWater" };
-  var GAN_KEY = { "甲": "jia", "乙": "yi", "丙": "bing", "丁": "ding", "戊": "wu", "己": "ji", "庚": "geng", "辛": "xin", "壬": "ren", "癸": "gui" };
+  var EG = ReadingGen; // 共用模块
 
   function t() { return TEXT[lang]; }
+
+  function birthKey(b) {
+    return [b.y, b.m, b.d, b.hh, b.mm].join("-");
+  }
+
+  // ── 服务器验证 ──────────────────────────────────────────
+  function verifyPurchase(orderId, birth, token) {
+    return fetch("/api/pay", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orderId: orderId, birth: birth, token: token, lang: lang })
+    }).then(function (r) { return r.json(); })
+      .catch(function () { return null; });
+  }
+
+  function unlockWith(resp, orderId, birth) {
+    unlocked = true;
+    paidHtml = resp.reading;
+    purchase = { orderId: orderId, birth: birth, token: resp.token };
+    localStorage.setItem("fortuna_purchase", JSON.stringify(purchase));
+    renderLocked();
+    if (currentResult) renderReading(currentResult);
+  }
+
+  // 页面重新打开时：恢复已购内容（每次恢复都重新向 PayPal 验证订单）
+  function maybeRestore() {
+    if (!purchase || !purchase.orderId || !purchase.birth) return;
+    if (birthKey(purchase.birth) !== birthKey(currentBirth)) return;
+    verifyPurchase(purchase.orderId, purchase.birth, purchase.token).then(function (resp) {
+      if (resp && resp.ok) {
+        unlockWith(resp, purchase.orderId, purchase.birth);
+      } else {
+        localStorage.removeItem("fortuna_purchase");
+        purchase = null;
+      }
+    });
+  }
 
   // ── 语言切换 ────────────────────────────────────────────
   function applyLang() {
@@ -22,7 +65,7 @@
     document.getElementById("lang-toggle").textContent = lang === "zh" ? "EN" : "中";
     document.getElementById("price-note").textContent =
       "US $" + CONFIG.unlockPrice.toFixed(2) + " · " +
-      (lang === "zh" ? "一次解锁，永久查看" : "One-time unlock, yours forever");
+      (lang === "zh" ? "每个命盘解锁一次，每次验证订单" : "Per chart · every unlock is verified");
 
     buildHourOptions();
     if (currentResult) {
@@ -54,12 +97,8 @@
     yearSel.appendChild(opt);
   }
   yearSel.value = "1995";
-  for (var m = 1; m <= 12; m++) {
-    monthSel.appendChild(new Option(m, m));
-  }
-  for (var d = 1; d <= 31; d++) {
-    daySel.appendChild(new Option(d, d));
-  }
+  for (var m = 1; m <= 12; m++) monthSel.appendChild(new Option(m, m));
+  for (var d = 1; d <= 31; d++) daySel.appendChild(new Option(d, d));
   [0, 15, 30, 45].forEach(function (mi) {
     minuteSel.appendChild(new Option(String(mi), mi));
   });
@@ -100,13 +139,20 @@
     var hh = hv === -1 ? 0 : (hv === 0 ? 23 : hv * 2);
     var mi = Number(minuteSel.value);
 
+    currentBirth = { y: yy, m: mm, d: dd, hh: hh, mi: mi };
     currentResult = Bazi.compute(yy, mm, dd, hh, mi);
+
+    // 换命盘时重置解锁状态（每单绑定一个命盘）
+    unlocked = false;
+    paidHtml = null;
+
     document.getElementById("result-panel").hidden = false;
     renderChart(currentResult);
     renderSummary(currentResult);
     renderPersonality(currentResult);
     renderLocked();
     renderReading(currentResult);
+    maybeRestore();
     document.getElementById("result-panel").scrollIntoView({ behavior: "smooth" });
   });
 
@@ -114,16 +160,16 @@
   function zhiIndex(ch) { return Bazi.ZHI.indexOf(ch); }
 
   function renderChart(r) {
-    r.lucky = r.lucky || findLucky(r);
+    r.lucky = r.lucky || EG.findLucky(r);
     var frame = document.getElementById("chart-frame");
     var ui = t().ui;
     var head = ui.pillarNames.map(function (n) { return "<div class='chart-head-cell'>" + n + "</div>"; }).join("");
-    var cols = r.pillars.map(function (p, i) {
+    var cols = r.pillars.map(function (p) {
       var isDay = p.name === "day";
       var cang = CANG_TEXT[p.zhi];
       return "<div class='chart-col" + (isDay ? " chart-col-day" : "") + "'>" +
-        "<div class='chart-gan elem-" + ELEM_KEY[Bazi.ganElem(Bazi.GAN.indexOf(p.gan))] + "'>" + p.gan + "</div>" +
-        "<div class='chart-zhi elem-" + ELEM_KEY[Bazi.ZHI_ELEM[zhiIndex(p.zhi)]] + "'>" + p.zhi + "</div>" +
+        "<div class='chart-gan elem-" + EG.ELEM_KEY[Bazi.ganElem(Bazi.GAN.indexOf(p.gan))] + "'>" + p.gan + "</div>" +
+        "<div class='chart-zhi elem-" + EG.ELEM_KEY[Bazi.ZHI_ELEM[zhiIndex(p.zhi)]] + "'>" + p.zhi + "</div>" +
         "<div class='chart-cang'>" + ui.cangLabel + " " + cang.join(" · ") + "</div>" +
         "<div class='chart-nayin'>" + r.nayin[i] + "</div>" +
       "</div>";
@@ -132,21 +178,19 @@
       "<div class='chart-head'>" + head + "</div>" +
       "<div class='chart-cols'>" + cols + "</div>";
 
-    // 五行分布
     var box = document.getElementById("elements-block");
     var items = ["木", "火", "土", "金", "水"].map(function (e) {
       var c = r.counts[e];
       var lucky = r.lucky.indexOf(e) !== -1;
       return "<div class='elem-row'>" +
-        "<span class='elem-name'>" + ui[ELEM_UI[e]] + " " + c + "</span>" +
-        "<span class='elem-bar'><span class='elem-fill elem-" + ELEM_KEY[e] + "' style='width:" + (c / 8 * 100) + "%'></span></span>" +
+        "<span class='elem-name'>" + ui[EG.ELEM_UI[e]] + " " + c + "</span>" +
+        "<span class='elem-bar'><span class='elem-fill elem-" + EG.ELEM_KEY[e] + "' style='width:" + (c / 8 * 100) + "%'></span></span>" +
         (lucky ? "<span class='elem-lucky'>" + ui.luckyMark + "</span>" : "") +
       "</div>";
     }).join("");
     box.innerHTML = "<p class='block-label'>" + ui.elemStrength + "</p>" + items;
   }
 
-  // 藏干（地支 → 藏干文字）
   var CANG_TEXT = {
     "子": ["癸"], "丑": ["己", "癸", "辛"], "寅": ["甲", "丙", "戊"], "卯": ["乙"],
     "辰": ["戊", "乙", "癸"], "巳": ["丙", "庚", "戊"], "午": ["丁", "己"], "未": ["己", "丁", "乙"],
@@ -161,33 +205,25 @@
         dmLabel(r) + "</span></div>" +
       "<div class='summary-cell'><span class='summary-label'>" + ui.nayin + "</span><span class='summary-value'>" + r.nayin[2] + "</span></div>" +
       "<div class='summary-cell'><span class='summary-label'>" + ui.elemStrength + "</span><span class='summary-value'>" +
-        r.counts[r.dmElem] + " " + ui[ELEM_UI[r.dmElem]] + "</span></div>";
+        r.counts[r.dmElem] + " " + ui[EG.ELEM_UI[r.dmElem]] + "</span></div>";
   }
 
   function dmLabel(r) {
     var ui = t().ui;
     if (lang === "zh") {
-      return r.dayMaster + "（" + ui[ELEM_UI[r.dmElem]] + "）";
+      return r.dayMaster + "（" + ui[EG.ELEM_UI[r.dmElem]] + "）";
     }
-    return r.dayMaster + " · " + ui[ELEM_UI[r.dmElem]];
+    return r.dayMaster + " · " + ui[EG.ELEM_UI[r.dmElem]];
   }
 
-  // ── 喜用五行（付费内容用） ──
-  function findLucky(r) {
-    var cands = ["木", "火", "土", "金", "水"].filter(function (e) { return e !== r.dmElem; });
-    var minC = Math.min.apply(null, cands.map(function (e) { return r.counts[e]; }));
-    var lucky = cands.filter(function (e) { return r.counts[e] === minC; });
-    return lucky.slice(0, 2);
-  }
-
-  // ── 免费：性格分析（日主 + 五行旺衰） ────────────────────
+  // ── 免费：性格分析 ──────────────────────────────────────
   function renderPersonality(r) {
-    var dm = t().dm[GAN_KEY[r.dayMaster]];
+    var dm = t().dm[EG.GAN_KEY[r.dayMaster]];
     var bal = [];
     ["木", "火", "土", "金", "水"].forEach(function (e) {
       var c = r.counts[e];
-      if (c >= 3) bal.push(t().balance[ELEM_KEY[e] + "Strong"]);
-      else if (c <= 1) bal.push(t().balance[ELEM_KEY[e] + "Weak"]);
+      if (c >= 3) bal.push(t().balance[EG.ELEM_KEY[e] + "Strong"]);
+      else if (c <= 1) bal.push(t().balance[EG.ELEM_KEY[e] + "Weak"]);
     });
     var html = "<p>" + dm.personality + "</p>";
     bal.slice(0, 2).forEach(function (b) {
@@ -200,34 +236,15 @@
   function renderReading(r) {
     if (!unlocked) return;
     document.getElementById("reading").hidden = false;
-    var dm = t().dm[GAN_KEY[r.dayMaster]];
-    var ui = t().ui;
 
-    document.getElementById("sec-career").innerHTML = "<p>" + dm.career + "</p>";
-    document.getElementById("sec-love").innerHTML = "<p>" + dm.love + "</p>";
-    document.getElementById("sec-wealth").innerHTML = "<p>" + dm.wealth + "</p>";
+    if (paidHtml) {
+      document.getElementById("sec-career").innerHTML = paidHtml.career;
+      document.getElementById("sec-love").innerHTML = paidHtml.love;
+      document.getElementById("sec-wealth").innerHTML = paidHtml.wealth;
+      document.getElementById("sec-lucky").innerHTML = paidHtml.lucky;
+    }
 
-    // 幸运指南
-    r.lucky = r.lucky || findLucky(r);
-    var luckyHtml = "<p>" + ui.luckyElementOf + " <strong>" +
-      r.lucky.map(function (e) { return ui[ELEM_UI[e]]; }).join(" · ") + "</strong>。</p>";
-    r.lucky.forEach(function (e) {
-      var g = t().lucky[ELEM_KEY[e]];
-      luckyHtml +=
-        "<div class='lucky-card elem-border-" + ELEM_KEY[e] + "'>" +
-        "<p class='lucky-card-title'>" + ui[ELEM_UI[e]] + "</p>" +
-        "<table class='lucky-table'>" +
-        "<tr><td>" + ui.luckyColors + "</td><td>" + g.colors + "</td></tr>" +
-        "<tr><td>" + ui.luckyNumbers + "</td><td>" + g.numbers + "</td></tr>" +
-        "<tr><td>" + ui.luckyDirections + "</td><td>" + g.directions + "</td></tr>" +
-        "<tr><td>" + ui.luckyIndustries + "</td><td>" + g.industries + "</td></tr>" +
-        "</table>" +
-        "<p class='lucky-advice'>" + g.advice + "</p>" +
-        "</div>";
-    });
-    document.getElementById("sec-lucky").innerHTML = luckyHtml;
-
-    // 今日 + 本周运势
+    // 今日 + 本周运势（客户端实时推算，每天变化）
     var today = Bazi.todayPillar();
     var todayScore = dayScore(today.ganIdx, today.zhiIdx, r);
     document.getElementById("sec-daily").innerHTML = renderDaily(today, todayScore, r);
@@ -275,7 +292,7 @@
     return { score: score, he: heFlag, chong: chongFlag };
   }
 
-  // ── 解锁 ────────────────────────────────────────────────
+  // ── 解锁区状态 ──────────────────────────────────────────
   function renderLocked() {
     var box = document.getElementById("locked-box");
     var reading = document.getElementById("reading");
@@ -288,6 +305,7 @@
     }
   }
 
+  // ── PayPal ──────────────────────────────────────────────
   function initPaypal() {
     var container = document.getElementById("paypal-button-container");
     var hasId = CONFIG.paypalClientId && CONFIG.paypalClientId.indexOf("YOUR_") !== 0;
@@ -313,11 +331,21 @@
           });
         },
         onApprove: function (data, actions) {
-          return actions.order.capture().then(function () {
-            unlocked = true;
-            localStorage.setItem("fortuna_unlocked", "1");
-            renderLocked();
-            if (currentResult) renderReading(currentResult);
+          return actions.order.capture().then(function (details) {
+            var orderId = details.id;
+            // 拿到订单号 → 交给服务器验证（每单验证）
+            return verifyPurchase(orderId, currentBirth, null).then(function (resp) {
+              if (resp && resp.ok) {
+                unlockWith(resp, orderId, currentBirth);
+              } else {
+                container.innerHTML =
+                  "<div class='order-error'>" +
+                  (lang === "zh"
+                    ? "验证未通过，请刷新页面重试；若已扣款请联系我们处理。"
+                    : "Verification failed. Please refresh and try again — if you were charged, contact us.") +
+                  "</div>";
+              }
+            });
           });
         }
       }).render(container);
