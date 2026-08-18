@@ -1,0 +1,330 @@
+/* 页面逻辑 */
+(function () {
+  "use strict";
+
+  var lang = localStorage.getItem("fortuna_lang") || "zh";
+  var currentResult = null;
+  var unlocked = localStorage.getItem("fortuna_unlocked") === "1";
+
+  var ELEM_KEY = { "木": "wood", "火": "fire", "土": "earth", "金": "metal", "水": "water" };
+  var ELEM_UI = { "木": "elemWood", "火": "elemFire", "土": "elemEarth", "金": "elemMetal", "水": "elemWater" };
+  var GAN_KEY = { "甲": "jia", "乙": "yi", "丙": "bing", "丁": "ding", "戊": "wu", "己": "ji", "庚": "geng", "辛": "xin", "壬": "ren", "癸": "gui" };
+
+  function t() { return TEXT[lang]; }
+
+  // ── 语言切换 ────────────────────────────────────────────
+  function applyLang() {
+    document.documentElement.lang = lang;
+    document.querySelectorAll("[data-i18n]").forEach(function (el) {
+      var v = t().ui[el.getAttribute("data-i18n")];
+      if (v !== undefined) el.textContent = v;
+    });
+    document.getElementById("lang-toggle").textContent = lang === "zh" ? "EN" : "中";
+    document.getElementById("price-note").textContent =
+      "US $" + CONFIG.unlockPrice.toFixed(2) + " · " +
+      (lang === "zh" ? "一次解锁，永久查看" : "One-time unlock, yours forever");
+
+    buildHourOptions();
+    if (currentResult) {
+      renderChart(currentResult);
+      renderSummary(currentResult);
+      renderReading(currentResult);
+      renderLocked();
+    }
+  }
+
+  document.getElementById("lang-toggle").addEventListener("click", function () {
+    lang = lang === "zh" ? "en" : "zh";
+    localStorage.setItem("fortuna_lang", lang);
+    applyLang();
+  });
+
+  // ── 表单 ────────────────────────────────────────────────
+  var yearSel = document.getElementById("year");
+  var monthSel = document.getElementById("month");
+  var daySel = document.getElementById("day");
+  var hourSel = document.getElementById("hour");
+  var minuteSel = document.getElementById("minute");
+
+  for (var y = 2100; y >= 1900; y--) {
+    var opt = document.createElement("option");
+    opt.value = y;
+    opt.textContent = y;
+    yearSel.appendChild(opt);
+  }
+  yearSel.value = "1995";
+  for (var m = 1; m <= 12; m++) {
+    monthSel.appendChild(new Option(m, m));
+  }
+  for (var d = 1; d <= 31; d++) {
+    daySel.appendChild(new Option(d, d));
+  }
+  [0, 15, 30, 45].forEach(function (mi) {
+    minuteSel.appendChild(new Option(String(mi), mi));
+  });
+
+  function buildHourOptions() {
+    var cur = hourSel.value;
+    hourSel.innerHTML = "";
+    var unknown = document.createElement("option");
+    unknown.value = "-1";
+    unknown.textContent = t().ui.unknownHour;
+    hourSel.appendChild(unknown);
+    t().ui.hourOptions.forEach(function (label, i) {
+      var o = document.createElement("option");
+      o.value = i;
+      o.textContent = label;
+      hourSel.appendChild(o);
+    });
+    hourSel.value = cur === "" ? "-1" : cur;
+  }
+  buildHourOptions();
+
+  document.getElementById("birth-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var errBox = document.getElementById("form-error");
+    var yy = Number(yearSel.value);
+    var mm = Number(monthSel.value);
+    var dd = Number(daySel.value);
+    var daysInMonth = new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+    if (dd > daysInMonth) {
+      errBox.textContent = t().ui.errDate;
+      errBox.hidden = false;
+      return;
+    }
+    errBox.hidden = true;
+
+    var hv = Number(hourSel.value);
+    // 子时按 23 点计（23:00 后日柱按次日，符合通行排盘惯例）
+    var hh = hv === -1 ? 0 : (hv === 0 ? 23 : hv * 2);
+    var mi = Number(minuteSel.value);
+
+    currentResult = Bazi.compute(yy, mm, dd, hh, mi);
+    document.getElementById("result-panel").hidden = false;
+    renderChart(currentResult);
+    renderSummary(currentResult);
+    renderLocked();
+    renderReading(currentResult);
+    document.getElementById("result-panel").scrollIntoView({ behavior: "smooth" });
+  });
+
+  // ── 命盘渲染 ────────────────────────────────────────────
+  function zhiIndex(ch) { return Bazi.ZHI.indexOf(ch); }
+
+  function renderChart(r) {
+    r.lucky = r.lucky || findLucky(r);
+    var frame = document.getElementById("chart-frame");
+    var ui = t().ui;
+    var head = ui.pillarNames.map(function (n) { return "<div class='chart-head-cell'>" + n + "</div>"; }).join("");
+    var cols = r.pillars.map(function (p, i) {
+      var isDay = p.name === "day";
+      var cang = CANG_TEXT[p.zhi];
+      return "<div class='chart-col" + (isDay ? " chart-col-day" : "") + "'>" +
+        "<div class='chart-gan elem-" + ELEM_KEY[Bazi.ganElem(Bazi.GAN.indexOf(p.gan))] + "'>" + p.gan + "</div>" +
+        "<div class='chart-zhi elem-" + ELEM_KEY[Bazi.ZHI_ELEM[zhiIndex(p.zhi)]] + "'>" + p.zhi + "</div>" +
+        "<div class='chart-cang'>" + ui.cangLabel + " " + cang.join(" · ") + "</div>" +
+        "<div class='chart-nayin'>" + r.nayin[i] + "</div>" +
+      "</div>";
+    }).join("");
+    frame.innerHTML =
+      "<div class='chart-head'>" + head + "</div>" +
+      "<div class='chart-cols'>" + cols + "</div>";
+
+    // 五行分布
+    var box = document.getElementById("elements-block");
+    var items = ["木", "火", "土", "金", "水"].map(function (e) {
+      var c = r.counts[e];
+      var lucky = r.lucky.indexOf(e) !== -1;
+      return "<div class='elem-row'>" +
+        "<span class='elem-name'>" + ui[ELEM_UI[e]] + " " + c + "</span>" +
+        "<span class='elem-bar'><span class='elem-fill elem-" + ELEM_KEY[e] + "' style='width:" + (c / 8 * 100) + "%'></span></span>" +
+        (lucky ? "<span class='elem-lucky'>" + ui.luckyMark + "</span>" : "") +
+      "</div>";
+    }).join("");
+    box.innerHTML = "<p class='block-label'>" + ui.elemStrength + "</p>" + items;
+  }
+
+  // 藏干（地支 → 藏干文字）
+  var CANG_TEXT = {
+    "子": ["癸"], "丑": ["己", "癸", "辛"], "寅": ["甲", "丙", "戊"], "卯": ["乙"],
+    "辰": ["戊", "乙", "癸"], "巳": ["丙", "庚", "戊"], "午": ["丁", "己"], "未": ["己", "丁", "乙"],
+    "申": ["庚", "壬", "戊"], "酉": ["辛"], "戌": ["戊", "辛", "丁"], "亥": ["壬", "甲"]
+  };
+
+  function renderSummary(r) {
+    var ui = t().ui;
+    document.getElementById("summary-grid").innerHTML =
+      "<div class='summary-cell'><span class='summary-label'>" + ui.zodiac + "</span><span class='summary-value'>" + r.animal + "</span></div>" +
+      "<div class='summary-cell'><span class='summary-label'>" + ui.dayMaster + "</span><span class='summary-value'>" +
+        dmLabel(r) + "</span></div>" +
+      "<div class='summary-cell'><span class='summary-label'>" + ui.nayin + "</span><span class='summary-value'>" + r.nayin[2] + "</span></div>" +
+      "<div class='summary-cell'><span class='summary-label'>" + ui.elemStrength + "</span><span class='summary-value'>" +
+        r.counts[r.dmElem] + " " + ui[ELEM_UI[r.dmElem]] + "</span></div>";
+  }
+
+  function dmLabel(r) {
+    var ui = t().ui;
+    if (lang === "zh") {
+      return r.dayMaster + "（" + ui[ELEM_UI[r.dmElem]] + "）";
+    }
+    return r.dayMaster + " · " + ui[ELEM_UI[r.dmElem]];
+  }
+
+  // ── 喜用五行（付费内容用） ──
+  function findLucky(r) {
+    var cands = ["木", "火", "土", "金", "水"].filter(function (e) { return e !== r.dmElem; });
+    var minC = Math.min.apply(null, cands.map(function (e) { return r.counts[e]; }));
+    var lucky = cands.filter(function (e) { return r.counts[e] === minC; });
+    return lucky.slice(0, 2);
+  }
+
+  // ── 解读渲染 ────────────────────────────────────────────
+  function renderReading(r) {
+    if (!unlocked) return;
+    document.getElementById("reading").hidden = false;
+    var dm = t().dm[GAN_KEY[r.dayMaster]];
+    var ui = t().ui;
+
+    // 性格 + 五行旺衰补述
+    var bal = [];
+    ["木", "火", "土", "金", "水"].forEach(function (e) {
+      var c = r.counts[e];
+      if (c >= 3) bal.push(t().balance[ELEM_KEY[e] + "Strong"]);
+      else if (c <= 1) bal.push(t().balance[ELEM_KEY[e] + "Weak"]);
+    });
+    var personalityHtml = "<p>" + dm.personality + "</p>";
+    bal.slice(0, 2).forEach(function (b) {
+      personalityHtml += "<p class='reading-sub'>" + b + "</p>";
+    });
+    document.getElementById("sec-personality").innerHTML = personalityHtml;
+
+    document.getElementById("sec-career").innerHTML = "<p>" + dm.career + "</p>";
+    document.getElementById("sec-love").innerHTML = "<p>" + dm.love + "</p>";
+    document.getElementById("sec-wealth").innerHTML = "<p>" + dm.wealth + "</p>";
+
+    // 幸运指南
+    r.lucky = r.lucky || findLucky(r);
+    var luckyHtml = "<p>" + ui.luckyElementOf + " <strong>" +
+      r.lucky.map(function (e) { return ui[ELEM_UI[e]]; }).join(" · ") + "</strong>。</p>";
+    r.lucky.forEach(function (e) {
+      var g = t().lucky[ELEM_KEY[e]];
+      luckyHtml +=
+        "<div class='lucky-card elem-border-" + ELEM_KEY[e] + "'>" +
+        "<p class='lucky-card-title'>" + ui[ELEM_UI[e]] + "</p>" +
+        "<table class='lucky-table'>" +
+        "<tr><td>" + ui.luckyColors + "</td><td>" + g.colors + "</td></tr>" +
+        "<tr><td>" + ui.luckyNumbers + "</td><td>" + g.numbers + "</td></tr>" +
+        "<tr><td>" + ui.luckyDirections + "</td><td>" + g.directions + "</td></tr>" +
+        "<tr><td>" + ui.luckyIndustries + "</td><td>" + g.industries + "</td></tr>" +
+        "</table>" +
+        "<p class='lucky-advice'>" + g.advice + "</p>" +
+        "</div>";
+    });
+    document.getElementById("sec-lucky").innerHTML = luckyHtml;
+
+    // 今日 + 本周运势
+    var today = Bazi.todayPillar();
+    var todayScore = dayScore(today.ganIdx, today.zhiIdx, r);
+    document.getElementById("sec-daily").innerHTML = renderDaily(today, todayScore, r);
+
+    var total = 0;
+    for (var i = 0; i < 7; i++) {
+      var idx = (today.idx + i) % 60;
+      total += dayScore(idx % 10, idx % 12, r).score;
+    }
+    var wkKey = total >= 3 ? "good" : (total >= -2 ? "even" : "caution");
+    document.getElementById("sec-weekly").innerHTML = "<p>" + t().weekly[wkKey] + "</p>";
+  }
+
+  function renderDaily(today, s, r) {
+    var ui = t().ui;
+    var dateStr = today.y + "-" + String(today.m).padStart(2, "0") + "-" + String(today.d).padStart(2, "0");
+    var html = "<p class='daily-date'>" + dateStr + " · " + today.gan + today.zhi + "</p>";
+    html += "<p>" + t().daily.tones[toneOf(s.score)] + "</p>";
+    html += "<p class='reading-sub'>" + t().daily.relations[String(Bazi.relation(r.dmElem, Bazi.ganElem(today.ganIdx)))] + "</p>";
+    if (s.chong) html += "<p class='reading-sub'>" + t().daily.clash + "</p>";
+    if (s.he) html += "<p class='reading-sub'>" + t().daily.harmony + "</p>";
+    return html;
+  }
+
+  function toneOf(score) {
+    if (score >= 2) return 0;
+    if (score === 1) return 1;
+    if (score === 0) return 2;
+    if (score === -1) return 3;
+    return 4;
+  }
+
+  function dayScore(gIdx, zIdx, r) {
+    var rel = Bazi.relation(r.dmElem, Bazi.ganElem(gIdx));
+    var scoreMap = { 0: 1, 1: 0, 2: 1, 3: -1, 4: 1 };
+    var score = scoreMap[rel];
+    var heFlag = false, chongFlag = false;
+    r.pillars.forEach(function (p) {
+      var zi = zhiIndex(p.zhi);
+      if (Bazi.he(zIdx, zi)) heFlag = true;
+      if (Bazi.chong(zIdx, zi)) chongFlag = true;
+    });
+    if (heFlag) score += 2;
+    if (chongFlag) score -= 2;
+    return { score: score, he: heFlag, chong: chongFlag };
+  }
+
+  // ── 解锁 ────────────────────────────────────────────────
+  function renderLocked() {
+    var box = document.getElementById("locked-box");
+    var reading = document.getElementById("reading");
+    if (unlocked) {
+      box.hidden = true;
+      reading.hidden = false;
+    } else {
+      box.hidden = false;
+      reading.hidden = true;
+    }
+  }
+
+  function initPaypal() {
+    var container = document.getElementById("paypal-button-container");
+    var hasId = CONFIG.paypalClientId && CONFIG.paypalClientId.indexOf("YOUR_") !== 0;
+    if (!hasId) {
+      container.innerHTML = "<p class='paypal-missing'>" + t().ui.paypalMissing + "</p>";
+      return;
+    }
+    var s = document.createElement("script");
+    s.src = "https://www.paypal.com/sdk/js?client-id=" + CONFIG.paypalClientId +
+      "&currency=" + CONFIG.currency;
+    s.onload = function () {
+      paypal.Buttons({
+        style: { layout: "vertical", color: "gold", shape: "rect", label: "paypal", height: 44 },
+        createOrder: function (data, actions) {
+          return actions.order.create({
+            purchase_units: [{
+              description: CONFIG.siteName + " — Full Reading Unlock",
+              amount: {
+                currency_code: CONFIG.currency,
+                value: CONFIG.unlockPrice.toFixed(2)
+              }
+            }]
+          });
+        },
+        onApprove: function (data, actions) {
+          return actions.order.capture().then(function () {
+            unlocked = true;
+            localStorage.setItem("fortuna_unlocked", "1");
+            renderLocked();
+            if (currentResult) renderReading(currentResult);
+          });
+        }
+      }).render(container);
+    };
+    s.onerror = function () {
+      container.innerHTML = "<p class='paypal-missing'>" + t().ui.paypalMissing + "</p>";
+    };
+    document.body.appendChild(s);
+  }
+
+  // ── 初始化 ──────────────────────────────────────────────
+  document.getElementById("footer-year").textContent = new Date().getFullYear();
+  applyLang();
+  initPaypal();
+})();

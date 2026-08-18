@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>命理 · Fate Reading</title>
+  <meta name="description" content="八字命理排盘与解读 · BaZi Four Pillars of Destiny — chart and reading.">
+  <meta property="og:title" content="命理 · Fate Reading">
+  <meta property="og:description" content="八字命理排盘与解读 · BaZi Four Pillars of Destiny.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="images/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;600;700&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="brand">
+      <span class="seal">命</span>
+      <span class="brand-name" data-i18n="brand">命理 · Fate Reading</span>
+    </div>
+    <button class="lang-toggle" id="lang-toggle" type="button">EN</button>
+  </header>
+
+  <main>
+    <section class="hero">
+      <p class="hero-eyebrow" data-i18n="heroEyebrow">八字命理 · The Four Pillars of Destiny</p>
+      <h1 class="hero-title" data-i18n="heroTitle">知命而行</h1>
+      <p class="hero-sub" data-i18n="heroSub">以出生年月日时排定四柱，观五行流转，明进退得失。</p>
+      <div class="ornament" aria-hidden="true">◆</div>
+    </section>
+
+    <section class="panel" id="form-panel">
+      <h2 class="panel-title" data-i18n="formTitle">输入出生信息</h2>
+      <form id="birth-form" novalidate>
+        <div class="form-row">
+          <label class="field"><span class="field-label" data-i18n="fYear">年</span>
+            <select id="year"></select>
+          </label>
+          <label class="field"><span class="field-label" data-i18n="fMonth">月</span>
+            <select id="month"></select>
+          </label>
+          <label class="field"><span class="field-label" data-i18n="fDay">日</span>
+            <select id="day"></select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field"><span class="field-label" data-i18n="fHour">时辰</span>
+            <select id="hour"></select>
+          </label>
+          <label class="field"><span class="field-label" data-i18n="fMinute">分钟</span>
+            <select id="minute"></select>
+          </label>
+        </div>
+        <p class="form-note" data-i18n="formNote">按北京时间（UTC+8）排盘；23:00 后按次日计。</p>
+        <button type="submit" class="btn-primary" data-i18n="submit">排 盘</button>
+        <p class="form-error" id="form-error" hidden></p>
+      </form>
+    </section>
+
+    <section class="panel result-panel" id="result-panel" hidden>
+      <h2 class="panel-title" data-i18n="chartTitle">命盘</h2>
+
+      <div class="chart-frame" id="chart-frame"></div>
+
+      <div class="elements-block" id="elements-block"></div>
+
+      <div class="summary-grid" id="summary-grid"></div>
+
+      <div class="locked-box" id="locked-box">
+        <div class="locked-preview" aria-hidden="true">
+          <p>人生在世，命有定数，亦有变数。命者，先天之气数；运者，后天之流转。观其性，知其向，择善而行，则无往不利。性格之长短，事业之起伏，皆藏于四柱之中……</p>
+        </div>
+        <div class="lock-row">
+          <svg class="lock-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 0 1 6 0v3H9z" fill="currentColor"/></svg>
+          <p class="locked-title" data-i18n="lockedTitle">解锁完整解读</p>
+        </div>
+        <p class="locked-desc" data-i18n="lockedDesc">性格 · 事业 · 感情 · 财运 · 幸运指南 · 今日与本周运势</p>
+        <div id="paypal-button-container"></div>
+        <p class="price-note" id="price-note">US $1.00 · 一次解锁</p>
+      </div>
+
+      <div class="reading" id="reading" hidden>
+        <section class="reading-section">
+          <h3 class="reading-title" data-i18n="sPersonality">性 格</h3>
+          <div class="reading-body" id="sec-personality"></div>
+        </section>
+        <section class="reading-section">
+          <h3 class="reading-title" data-i18n="sCareer">事 业</h3>
+          <div class="reading-body" id="sec-career"></div>
+        </section>
+        <section class="reading-section">
+          <h3 class="reading-title" data-i18n="sLove">感 情</h3>
+          <div class="reading-body" id="sec-love"></div>
+        </section>
+        <section class="reading-section">
+          <h3 class="reading-title" data-i18n="sWealth">财 运</h3>
+          <div class="reading-body" id="sec-wealth"></div>
+        </section>
+        <section class="reading-section">
+          <h3 class="reading-title" data-i18n="sLucky">幸运指南</h3>
+          <div class="reading-body" id="sec-lucky"></div>
+        </section>
+        <section class="reading-section">
+          <h3 class="reading-title" data-i18n="sDaily">今日运势</h3>
+          <div class="reading-body" id="sec-daily"></div>
+        </section>
+        <section class="reading-section">
+          <h3 class="reading-title" data-i18n="sWeekly">本周运势</h3>
+          <div class="reading-body" id="sec-weekly"></div>
+        </section>
+      </div>
+
+      <p class="disclaimer" data-i18n="disclaimer">以上内容基于传统命理学说整理，仅供参考与娱乐，请理性看待。</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="ornament" aria-hidden="true">◆</div>
+    <p class="footer-copy">© <span id="footer-year"></span> <span data-i18n="brand">命理 · Fate Reading</span></p>
+    <p class="footer-sub" data-i18n="footerSub">排盘误差：节气交节时刻前后数分钟内出生者，月柱可能有出入。</p>
+  </footer>
+
+  <script src="js/config.js"></script>
+  <script src="js/bazi.js"></script>
+  <script src="js/text.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
