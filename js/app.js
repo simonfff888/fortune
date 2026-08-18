@@ -4,13 +4,28 @@
 (function () {
   "use strict";
 
-  var lang = localStorage.getItem("fortuna_lang") || "zh";
+  // 本地存储安全封装：隐私模式/部分内嵌浏览器会禁用 localStorage，
+  // 禁用时静默降级（语言和已购内容不跨会话保存，但页面功能完全正常）
+  function storageGet(key) {
+    try { return window.localStorage.getItem(key); }
+    catch (e) { return null; }
+  }
+  function storageSet(key, val) {
+    try { window.localStorage.setItem(key, val); }
+    catch (e) { /* 忽略 */ }
+  }
+  function storageRemove(key) {
+    try { window.localStorage.removeItem(key); }
+    catch (e) { /* 忽略 */ }
+  }
+
+  var lang = storageGet("fortuna_lang") || "zh";
   var currentResult = null;
   var currentBirth = null;
   var unlocked = false;         // 服务器确认后才为 true
   var paidHtml = null;          // 服务器返回的付费解读
   var purchase = (function () {
-    try { return JSON.parse(localStorage.getItem("fortuna_purchase") || "null"); }
+    try { return JSON.parse(storageGet("fortuna_purchase") || "null"); }
     catch (e) { return null; }
   })();
 
@@ -36,7 +51,7 @@
     unlocked = true;
     paidHtml = resp.reading;
     purchase = { orderId: orderId, birth: birth, token: resp.token };
-    localStorage.setItem("fortuna_purchase", JSON.stringify(purchase));
+    storageSet("fortuna_purchase", JSON.stringify(purchase));
     renderLocked();
     if (currentResult) renderReading(currentResult);
   }
@@ -49,7 +64,7 @@
       if (resp && resp.ok) {
         unlockWith(resp, purchase.orderId, purchase.birth);
       } else {
-        localStorage.removeItem("fortuna_purchase");
+        storageRemove("fortuna_purchase");
         purchase = null;
       }
     });
@@ -79,7 +94,7 @@
 
   document.getElementById("lang-toggle").addEventListener("click", function () {
     lang = lang === "zh" ? "en" : "zh";
-    localStorage.setItem("fortuna_lang", lang);
+    storageSet("fortuna_lang", lang);
     applyLang();
   });
 
@@ -153,7 +168,10 @@
     renderLocked();
     renderReading(currentResult);
     maybeRestore();
-    document.getElementById("result-panel").scrollIntoView({ behavior: "smooth" });
+    var resultPanel = document.getElementById("result-panel");
+    if (resultPanel.scrollIntoView) {
+      resultPanel.scrollIntoView({ behavior: "smooth" });
+    }
   });
 
   // ── 命盘渲染 ────────────────────────────────────────────
@@ -164,7 +182,7 @@
     var frame = document.getElementById("chart-frame");
     var ui = t().ui;
     var head = ui.pillarNames.map(function (n) { return "<div class='chart-head-cell'>" + n + "</div>"; }).join("");
-    var cols = r.pillars.map(function (p) {
+    var cols = r.pillars.map(function (p, i) {
       var isDay = p.name === "day";
       var cang = CANG_TEXT[p.zhi];
       return "<div class='chart-col" + (isDay ? " chart-col-day" : "") + "'>" +
