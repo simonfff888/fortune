@@ -28,6 +28,7 @@
     if (currentResult) {
       renderChart(currentResult);
       renderSummary(currentResult);
+      renderPersonality(currentResult);
       renderReading(currentResult);
       renderLocked();
     }
@@ -103,6 +104,7 @@
     document.getElementById("result-panel").hidden = false;
     renderChart(currentResult);
     renderSummary(currentResult);
+    renderPersonality(currentResult);
     renderLocked();
     renderReading(currentResult);
     document.getElementById("result-panel").scrollIntoView({ behavior: "smooth" });
@@ -178,25 +180,28 @@
     return lucky.slice(0, 2);
   }
 
-  // ── 解读渲染 ────────────────────────────────────────────
-  function renderReading(r) {
-    if (!unlocked) return;
-    document.getElementById("reading").hidden = false;
+  // ── 免费：性格分析（日主 + 五行旺衰） ────────────────────
+  function renderPersonality(r) {
     var dm = t().dm[GAN_KEY[r.dayMaster]];
-    var ui = t().ui;
-
-    // 性格 + 五行旺衰补述
     var bal = [];
     ["木", "火", "土", "金", "水"].forEach(function (e) {
       var c = r.counts[e];
       if (c >= 3) bal.push(t().balance[ELEM_KEY[e] + "Strong"]);
       else if (c <= 1) bal.push(t().balance[ELEM_KEY[e] + "Weak"]);
     });
-    var personalityHtml = "<p>" + dm.personality + "</p>";
+    var html = "<p>" + dm.personality + "</p>";
     bal.slice(0, 2).forEach(function (b) {
-      personalityHtml += "<p class='reading-sub'>" + b + "</p>";
+      html += "<p class='reading-sub'>" + b + "</p>";
     });
-    document.getElementById("sec-personality").innerHTML = personalityHtml;
+    document.getElementById("sec-personality").innerHTML = html;
+  }
+
+  // ── 付费解读渲染 ────────────────────────────────────────
+  function renderReading(r) {
+    if (!unlocked) return;
+    document.getElementById("reading").hidden = false;
+    var dm = t().dm[GAN_KEY[r.dayMaster]];
+    var ui = t().ui;
 
     document.getElementById("sec-career").innerHTML = "<p>" + dm.career + "</p>";
     document.getElementById("sec-love").innerHTML = "<p>" + dm.love + "</p>";
